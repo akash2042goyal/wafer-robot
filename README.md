@@ -5,16 +5,34 @@ changes with blade position. Learning project; no hardware.
 
 ## Results (simulation)
 
-| Mean of 8 moves | No shaping | ZV fixed (400 mm) | ZV pose-dep. | ZVD pose-dep. |
-|---|---|---|---|---|
-| Residual RMS error, um | 408 | 51 | 5.6 | 4.6 |
-| Same, coupling 10% softer | 460 | 57 | 33 | 4.7 |
+### Input shaping (mean of 8 moves, residual RMS error in um)
 
-Worst wafer slip at an assumed friction coefficient of 0.2:
-6.79 mm unshaped, 1.73 mm with ZV, 0.40 mm with ZVD.
+| Case | No shaping | ZV fixed 400 mm | ZV pose-dep. | ZVD pose-dep. |
+|---|---|---|---|---|
+| Nominal | 408 | 51 | 5.6 | 4.6 |
+| 500 random robots, median | 406 | 58 | 21 | 4.2 |
+| 500 random robots, 95th percentile | 546 | 87 | 48 | 9.7 |
+
+Pose-dependent ZV loses much of its nominal advantage under uncertainty.
+ZVD is the most robust, at the cost of extra delay.
+
+![Monte Carlo](montecarlo.png)
+
+### Wafer slip
+
+Worst slip at an assumed friction coefficient of 0.2: 6.79 mm unshaped,
+1.73 mm with ZV, 0.40 mm with ZVD.
 
 ![Wafer slip](slip.png)
-![Tracking error](vibration.png)
+
+### Fault detection
+
+A softening coupling is detected from the frequency after one move
+(about 1% false alarms). A 5% stiffness drop is detected with probability
+0.78-1.00, and a 2% drop with only 0.14-0.31, depending on sensor noise.
+Frequency alone cannot separate lower stiffness from higher inertia.
+
+![Fault detection](fault.png)
 
 ## Comparison with published measurements
 
@@ -27,17 +45,19 @@ Worst wafer slip at an assumed friction coefficient of 0.2:
 
 - Inertia is an empirical quartic curve; the paper gives no link lengths.
   The fit was chosen using the unused points, so its error may be optimistic.
-- The shapers are tuned and tested on the same model, so real results
-  would be worse.
+- Shapers are tuned on the same model used to test them.
+- Uncertainty ranges, sensor noise and friction values are assumptions.
 - One vibration mode, rigid links, simple Coulomb friction.
 
 ## Run
 
     python -m venv .venv
     .venv\Scripts\activate
-    pip install numpy scipy matplotlib pytest
+    pip install -r requirements.txt
     python shaper.py
     python slip.py
+    python montecarlo.py
+    python fault.py
     python -m pytest -q
 
 ## References
