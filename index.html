@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wafer robot: move fast, stay still</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfbfd;--card:#fff;--fg:#1d1d1f;--mut:#6e6e73;--a:#e8590c;--b:#0071e3;--line:#d2d2d7}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#161617;--fg:#f5f5f7;--mut:#a1a1a6;--a:#ff9f0a;--b:#2997ff;--line:#333}}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 -apple-system,"Segoe UI",system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:0 20px}
+h1{font-size:clamp(44px,9vw,88px);line-height:1.02;letter-spacing:-.03em;margin:0}
+h2{font-size:clamp(30px,5vw,48px);letter-spacing:-.02em;line-height:1.1;margin:0 0 12px}
+.hero{min-height:80vh;display:flex;flex-direction:column;justify-content:center;text-align:center}
+p{color:var(--mut)}
+#stage{position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:2}
+canvas{width:100%;height:44vh;display:block;cursor:ew-resize;touch-action:pan-y}
+.cards{display:flex;gap:10px}
+.card{flex:1;background:var(--card);border-radius:18px;padding:10px 14px}
+.card b{display:block;font-size:clamp(20px,4vw,32px);font-variant-numeric:tabular-nums}
+.card small{color:var(--mut)}
+section.step{min-height:85vh;display:flex;flex-direction:column;justify-content:center;opacity:.2;transition:opacity .5s,transform .5s;transform:translateY(30px)}
+section.step.on{opacity:1;transform:none}
+.seg{display:inline-flex;flex-wrap:wrap;background:var(--card);border-radius:999px;padding:4px;margin:0 8px 12px 0}
+button{border:0;background:none;color:var(--fg);font:inherit;padding:6px 14px;border-radius:999px;cursor:pointer;transition:.25s}
+button.sel{background:var(--b);color:#fff}
+label{display:block;margin:10px 0}label span{float:right;color:var(--mut)}
+input[type=range]{width:100%;accent-color:var(--b)}
+footer{color:var(--mut);font-size:13px;padding:40px 0}a{color:var(--b)}
+@media (prefers-reduced-motion:reduce){section.step{transition:none;transform:none}}
+</style>
+</head>
+<body><main>
+<div class="hero"><h1>Move fast.<br>Stay still.</h1><p>A silicon wafer rides on a robot blade with only friction holding it.<br>Scroll to see what vibration does to it.</p></div>
+<div id="stage">
+<canvas id="c" aria-label="Animated simulation of the wafer robot"></canvas>
+<div class="cards">
+<div class="card"><small>Residual error</small><b id="mr"></b></div>
+<div class="card"><small>Worst wafer slip</small><b id="ms"></b></div>
+<div class="card"><small>Move time</small><b id="mt"></b></div>
+</div></div>
+<section class="step" data-s="0"><h2>The robot stops.<br>The blade doesn’t.</h2><p>A soft magnetic coupling makes the blade ring after every start and stop, and the wafer slides.</p></section>
+<section class="step" data-s="1"><h2>Same move.<br>Reshaped.</h2><p>ZVD input shaping splits the command so that its vibrations cancel. The price is a little extra move time.</p></section>
+<section class="step" data-s="2"><h2>Your turn.</h2>
+<div class="seg" id="move"></div><div class="seg" id="shaper"></div><div class="seg"><button id="play">Pause</button></div>
+<label>Acceleration <span></span><input id="acc" type="range" min="0.5" max="3" step="0.25" value="3"></label>
+<label>Friction <span></span><input id="mu" type="range" min="0.1" max="0.5" step="0.05" value="0.2"></label>
+<label>Coupling stiffness, % <span></span><input id="ks" type="range" min="85" max="115" step="1" value="100"></label>
+<p>Drag sideways across the robot to move through time.</p></section>
+<footer>Simulation only, with no hardware. Vibration and slip are drawn 20× larger, in slow motion. The link shape is illustrative and friction is assumed. The shaper stays tuned to 100% stiffness. Data: Chou et al. (2024), CIRP Annals 73(1):321–324. <a href="https://github.com/akash2042goyal/wafer-robot">Source code</a></footer>
+</main>
+<script>
+const K=153,B=1.12,V=0.2,J=100,G=9.81,H=2e-4;
+const COEF=[3.16231387,-2.38437265,-1.38401208,1.34133267,-0.15532749];
+const inertia=x=>COEF.reduce((s,c)=>s*x+c,0);
+
+function scurve(x0,x1,t,A){
+  const D=Math.abs(x1-x0),tj=A/J,Ta=V/A+tj,T=D/V+Ta;
+  const times=[0,tj,Ta-tj,Ta,T-Ta,T-Ta+tj,T-tj,T],s=[1,-1,-1,1,-1,1,1,-1];
+  let x=0;
+  for(let i=0;i<8;i++){const d=t-times[i];if(d>0)x+=s[i]*J*d*d*d/6;}
+  return x0+Math.sign(x1-x0)*x;
+}
+const moveTime=(x0,x1,A)=>Math.abs(x1-x0)/V+V/A+A/J;
+
+function shaper(x,kind){
+  if(kind==="none")return {amp:[1],del:[0]};
+  const M=inertia(x),wn=Math.sqrt(K/M),z=B/(2*Math.sqrt(K*M)),r=Math.sqrt(1-z*z);
+  const half=Math.PI/(wn*r),k=Math.exp(-z*Math.PI/r);
+  const amp=kind==="ZV"?[1/(1+k),k/(1+k)]:[1/(1+k)**2,2*k/(1+k)**2,k*k/(1+k)**2];
+  return {amp,del:amp.map((_,n)=>n*half)};
+}
+
+function simulate(x0,x1,kind,A,mu,ks){
+  const T=moveTime(x0,x1,A),n=Math.round((T+0.7)/H),xd=[],M=[];
+  for(let i=0;i<=2*n;i++){
+    const t=i*H/2,p=shaper(scurve(x0,x1,t,A),kind);
+    xd.push(p.amp.reduce((s,a,j)=>s+a*scurve(x0,x1,t-p.del[j],A),0));
+    M.push(inertia(xd[i]));
+  }
+  const vd=xd.map((_,i)=>(xd[Math.min(i+1,2*n)]-xd[Math.max(i-1,0)])/(i===0||i===2*n?H/2:H));
+  const acc=(x,v,i)=>(ks*K*(xd[i]-x)+B*(vd[i]-v))/M[i];
+  let x=xd[0],v=vd[0],vw=v,slip=0;
+  const out={t:[0],cmd:[x],err:[0],slip:[0]};
+  for(let k=0;k<n;k++){
+    const i=2*k,h=H;
+    const a1=acc(x,v,i),a2=acc(x+h/2*v,v+h/2*a1,i+1);
+    const a3=acc(x+h/2*(v+h/2*a1),v+h/2*a2,i+1),a4=acc(x+h*(v+h/2*a2),v+h*a3,i+2);
+    const vOld=v;
+    x+=h*v+h*h/6*(a1+a2+a3);v+=h/6*(a1+2*a2+2*a3+a4);
+    const lim=mu*G*h,nw=vw+Math.max(-lim,Math.min(lim,v-vw));
+    slip+=(nw-v+vw-vOld)/2*h;vw=nw;
+    out.t.push((k+1)*h);out.cmd.push(xd[i+2]);out.err.push(x-xd[i+2]);out.slip.push(slip);
+  }
+  const end=T+shaper(x1,kind).del.at(-1);
+  let sum=0,c=0;
+  out.t.forEach((t,i)=>{if(t>=end&&t<=end+0.5){sum+=(out.cmd[i]+out.err[i]-x1)**2;c++;}});
+  out.rms=Math.sqrt(sum/c)*1e6;
+  out.peak=Math.max(...out.err.map(Math.abs))*1000;
+  out.worst=Math.max(...out.slip.map(Math.abs))*1000;
+  out.time=end;
+  return out;
+}
+
+if(typeof document!=="undefined"){
+const $=id=>document.getElementById(id),cv=$("c"),c=cv.getContext("2d");
+const moves=[[220,580],[580,220],[220,400],[400,220],[300,500],[500,300]];
+let move=0,kind="ZVD",scene=0,mix=0,t=0,playing=true,drag=null,last=0,runs,shown=[0,0,0];
+function seg(id,items,get,set){
+  const box=$(id);
+  items.forEach((name,i)=>{const b=document.createElement("button");b.textContent=name;
+    b.onclick=()=>{set(i,name);paint();update();};box.appendChild(b);});
+  const paint=()=>[...box.children].forEach((b,i)=>b.classList.toggle("sel",get(i,items[i])));
+  paint();
+}
+seg("move",moves.map(m=>m[0]+"→"+m[1]),i=>i===move,i=>move=i);
+seg("shaper",["ZVD","ZV"],(i,n)=>n===kind,(i,n)=>kind=n);
+function update(){
+  document.querySelectorAll("input").forEach(e=>e.previousElementSibling.textContent=e.value);
+  const [a,b]=moves[move];
+  runs=["none",kind].map(s=>simulate(a/1000,b/1000,s,+$("acc").value,+$("mu").value,$("ks").value/100));
+  t=0;
+}
+document.querySelectorAll("input").forEach(e=>e.oninput=update);
+$("play").onclick=e=>{playing=!playing;e.target.textContent=playing?"Pause":"Play";};
+cv.onpointerdown=e=>{drag=e.clientX;cv.setPointerCapture(e.pointerId);};
+cv.onpointermove=e=>{if(drag===null)return;t=Math.max(0,Math.min(runs[1].t.at(-1),t+(e.clientX-drag)/cv.clientWidth*2));drag=e.clientX;};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+const watch=new IntersectionObserver(es=>es.forEach(e=>{
+  e.target.classList.toggle("on",e.isIntersecting);
+  if(e.isIntersecting)scene=+e.target.dataset.s;
+}),{rootMargin:"-55% 0px -20% 0px"});
+document.querySelectorAll(".step").forEach(s=>watch.observe(s));
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v);
+function robot(r,i,w,y,s,color,name,alpha){
+  const x=r.cmd[i]+20*r.err[i],L=.32,wr=x-.08,k=Math.min(w/.95,s/.62);
+  const th=Math.acos(Math.max(-1,Math.min(1,wr/(2*L)))),X=m=>w/2+(m-.34)*k,ex=X(L*Math.cos(th)),ey=L*Math.sin(th)*k;
+  c.globalAlpha=alpha;c.lineCap=c.lineJoin="round";
+  c.fillStyle=css("--mut");c.globalAlpha=alpha*.45;c.beginPath();c.arc(X(x+20*r.slip[i]),y,.15*k,0,7);c.fill();c.globalAlpha=alpha;
+  c.strokeStyle=color;c.lineWidth=Math.max(5,k*.018);c.beginPath();
+  c.moveTo(X(0),y);c.lineTo(ex,y-ey);c.lineTo(X(wr),y);c.lineTo(ex,y+ey);c.closePath();c.stroke();
+  c.strokeStyle=css("--fg");c.beginPath();c.moveTo(X(wr),y);c.lineTo(X(x+.05),y);c.stroke();
+  c.fillStyle=color;c.font="600 14px system-ui";c.fillText(name,8,y-s/2+16);c.globalAlpha=1;
+}
+function draw(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  const end=runs[1].t.at(-1);
+  if(playing&&drag===null)t=(t+dt/3)%end;
+  mix+=((scene?1:0)-mix)*Math.min(1,dt*6);
+  const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.round(w*d)){cv.width=Math.round(w*d);}
+  if(cv.height!==Math.round(h*d)){cv.height=Math.round(h*d);}
+  c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);
+  const rh=h*.8,one=rh*(1-mix/2),i=r=>Math.min(r.t.length-1,Math.round(t/H));
+  robot(runs[0],i(runs[0]),w,one/2,one,css("--a"),"No shaping",1);
+  if(mix>.01)robot(runs[1],i(runs[1]),w,rh*.75+(1-mix)*40,rh/2,css("--b"),kind+" shaping",mix);
+  const max=Math.max(runs[0].peak,runs[1].peak,.1),base=h*.9;
+  runs.forEach((r,n)=>{c.globalAlpha=n?mix:1;c.strokeStyle=css(n?"--b":"--a");c.lineWidth=2;c.beginPath();
+    for(let j=0;j<r.t.length;j+=20)c.lineTo(r.t[j]/end*w,base-r.err[j]*1000/max*h*.09);c.stroke();});
+  c.globalAlpha=1;c.fillStyle=css("--mut");c.fillRect(t/end*w,h*.8,2,h*.2);
+  const r=runs[scene?1:0],want=[r.rms,r.worst,r.time];
+  shown=shown.map((v,n)=>v+(want[n]-v)*Math.min(1,dt*8));
+  $("mr").textContent=shown[0].toFixed(1)+" µm";$("ms").textContent=shown[1].toFixed(2)+" mm";$("mt").textContent=shown[2].toFixed(2)+" s";
+  $("mr").style.color=$("ms").style.color=css(scene?"--b":"--a");
+  requestAnimationFrame(draw);
+}
+update();requestAnimationFrame(draw);
+}
+if(typeof module!=="undefined")module.exports={simulate};
+</script>
+</body>
+</html>
