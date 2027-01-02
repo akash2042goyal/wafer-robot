@@ -1,5 +1,7 @@
 # Wafer handling robot: vibration and slip simulation
 
+**[▶ Try the live simulator](https://akash2042goyal.github.io/wafer-robot/)**
+
 Physics-based simulation of a frog-leg wafer robot whose resonance frequency
 changes with blade position. Learning project; no hardware.
 
