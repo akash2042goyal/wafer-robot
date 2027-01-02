@@ -3,6 +3,11 @@
 Physics-based simulation of a frog-leg wafer robot whose resonance frequency
 changes with blade position. Learning project; no hardware.
 
+![Robot simulation, with and without input shaping](robot.gif)
+
+*220 to 580 mm move. Vibration and slip are drawn 20 times larger, and the
+link shape is illustrative.*
+
 ## Results (simulation)
 
 ### Input shaping (mean of 8 moves, residual RMS error in um)
