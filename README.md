@@ -41,6 +41,14 @@ Frequency alone cannot separate lower stiffness from higher inertia.
   the paper. Absolute error depends on the evaluation window, which I did
   not find in the paper (model mean 288-522 um, paper 550 um).
 
+## Solver cross-check
+
+OpenModelica 1.28.0 (DASSL) and the Python RK4 solver were run on the same
+model for 3 moves. Responses differ by less than 0.004 um, against vibration
+peaks above 1600 um. This verifies the implementation, not the model.
+
+Run `python crosscheck_modelica.py` (needs OpenModelica).
+
 ## Limits
 
 - Inertia is an empirical quartic curve; the paper gives no link lengths.
